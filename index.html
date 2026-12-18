@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Ukur Tanah GPS</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: #ffffff; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; min-height: 100vh;
+    padding: 20px; user-select: none; -webkit-user-select: none;
+  }
+  .app-container { width: 100%; max-width: 400px; }
+  
+  .map-box {
+    width: 100%; height: 350px;
+    border: 2px solid #1a1c24;
+    margin-bottom: 10px;
+    position: relative;
+    background: #e5e5e5;
+  }
+  #map { width: 100%; height: 100%; z-index: 1; cursor: crosshair; }
+
+  .info-overlay {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    background: rgba(43, 46, 59, 0.9); color: white;
+    padding: 10px 20px; border-radius: 8px;
+    text-align: center; z-index: 10;
+    border: 1px solid #1a1c24; pointer-events: none;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    min-width: 180px;
+  }
+  .info-title { font-size: 12px; color: #a0a5b5; margin-bottom: 4px; }
+  .info-luas { font-size: 24px; font-weight: bold; color: #4ade80; }
+  .info-titik { font-size: 12px; color: #a0a5b5; margin-top: 4px; }
+
+  .luas-bawah {
+    font-family: Arial, sans-serif;
+    font-size: 14px;
+    font-weight: bold;
+    text-align: center;
+    border: none;
+    outline: none;
+    background: transparent;
+    width: 100%;
+    margin-bottom: 20px;
+    color: #000000;
+  }
+
+  .btn-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+    align-items: center;
+  }
+  button {
+    background: #2b2e3b; color: white;
+    border: none; padding: 16px 5px;
+    font-size: 13px; font-weight: bold; letter-spacing: 0.5px;
+    cursor: pointer; text-transform: uppercase;
+    transition: background 0.1s;
+    display: flex; justify-content: center; align-items: center;
+  }
+  button:active { background: #1a1c24; transform: scale(0.98); }
+  button:disabled { opacity: 0.5; }
+
+  .btn-record {
+    background-color: transparent !important;
+    padding: 0 !important;
+    height: 100%;
+  }
+  .record-inner {
+    width: 50px; height: 50px;
+    background-color: #e11d48;
+    border-radius: 50%;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    transition: transform 0.1s, background-color 0.1s;
+  }
+  .btn-record:active .record-inner {
+    transform: scale(0.9);
+    background-color: #be123c;
+  }
+
+  #modal {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.8); z-index: 1000;
+    justify-content: center; align-items: center; padding: 20px;
+  }
+  .modal-content {
+    background: #2b2e3b; color: white; padding: 20px;
+    border-radius: 8px; width: 100%; max-width: 350px;
+    max-height: 80vh; overflow-y: auto;
+  }
+  .modal-content h3 { margin-top: 0; text-align: center; }
+  .history-item {
+    display: flex; justify-content: space-between;
+    padding: 10px 0; border-bottom: 1px solid #444;
+    font-size: 14px;
+  }
+  .history-item span:last-child { color: #4ade80; font-weight: bold; }
+  .btn-close { margin-top: 15px; width: 100%; background: #e11d48; }
+</style>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+
+<div class="app-container">
+  <div class="map-box">
+    <div id="map"></div>
+    <div class="info-overlay">
+      <div class="info-title">TOTAL LUAS</div>
+      <div class="info-luas" id="luasDisplay">0 m²</div>
+      <div class="info-titik" id="titikDisplay">0 Titik</div>
+    </div>
+  </div>
+
+  <div class="luas-bawah" id="luasBawah">0.00 m²</div>
+
+  <div class="btn-grid">
+    <button class="btn-record" onclick="rekamTitik()" id="btnRecord">
+      <div class="record-inner"></div>
+    </button>
+    
+    <button onclick="undoTitik()" id="btnUndo">Kembali</button>
+    <button onclick="cariLokasiSaya()" id="btnGPS">GPS</button>
+    
+    <button onclick="dataBaru()">Data Baru</button>
+    <button onclick="bukaRiwayat()">Riwayat</button>
+    <button onclick="keluarApp()">Keluar</button>
+  </div>
+</div>
+
+<div id="modal">
+  <div class="modal-content">
+    <h3>RIWAYAT UKURAN</h3>
+    <div id="historyList"></div>
+    <button class="btn-close" onclick="tutupRiwayat()">TUTUP</button>
+  </div>
+</div>
+
+<script>
+  const map = L.map('map', { zoomControl: false }).setView([-6.175392, 106.827153], 18);
+  
+  L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+    maxZoom: 21,
+    attribution: '&copy; Google Maps'
+  }).addTo(map);
+
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  let points = []; 
+  let markers = [];
+  let polygon = null;
+  let userMarker = null;
+  let currentPos = null;
+
+  function kalkulasiLuas(pts) {
+    if (pts.length < 3) return 0;
+    const R = 6378137;
+    const lat0 = pts[0].lat * Math.PI / 180;
+    let area = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const j = (i + 1) % pts.length;
+      const xi = R * (pts[i].lng * Math.PI / 180) * Math.cos(lat0);
+      const yi = R * (pts[i].lat * Math.PI / 180);
+      const xj = R * (pts[j].lng * Math.PI / 180) * Math.cos(lat0);
+      const yj = R * (pts[j].lat * Math.PI / 180);
+      area += (xi * yj) - (xj * yi);
+    }
+    return Math.abs(area / 2);
+  }
+
+  function formatLuas(m2) {
+    if (m2 >= 10000) return (m2 / 10000).toFixed(3) + ' ha';
+    return m2.toFixed(1) + ' m²';
+  }
+
+  function updateUI() {
+    const luas = kalkulasiLuas(points);
+    
+    document.getElementById('luasDisplay').innerText = formatLuas(luas);
+    document.getElementById('titikDisplay').innerText = points.length + " Titik";
+    document.getElementById('luasBawah').innerText = formatLuas(luas);
+    
+    document.getElementById('btnUndo').disabled = (points.length === 0);
+    window.lastLuas = luas;
+    
+    if (polygon) map.removeLayer(polygon);
+    if (points.length >= 3) {
+      polygon = L.polygon(points.map(p => [p.lat, p.lng]), {
+        color: '#4ade80', fillColor: '#4ade80', fillOpacity: 0.3, weight: 2
+      }).addTo(map);
+    }
+  }
+
+  function rekamTitik() {
+    if (!currentPos) {
+      alert("⚠️ GPS belum aktif!\n\nTekan tombol GPS dulu, tunggu sampai titik biru muncul, baru tekan tombol merah ini.");
+      return;
+    }
+
+    const newPoint = { lat: currentPos.lat, lng: currentPos.lng };
+    points.push(newPoint);
+    
+    const marker = L.marker([newPoint.lat, newPoint.lng], {
+      draggable: true,
+      icon: L.divIcon({
+        className: 'custom-icon',
+        html: '<div style="background:#e11d48; width:14px; height:14px; border-radius:50%; border:2px solid white; box-shadow: 0 0 4px rgba(0,0,0,0.5);"></div>',
+        iconSize: [14, 14],
+        iconAnchor: [7, 7]
+      })
+    }).addTo(map);
+
+    newPoint.marker = marker;
+
+    marker.on('drag', function() {
+      const pos = marker.getLatLng();
+      newPoint.lat = pos.lat;
+      newPoint.lng = pos.lng;
+      if (polygon) polygon.setLatLngs(points.map(p => [p.lat, p.lng]));
+    });
+
+    marker.on('dragend', function() { updateUI(); });
+
+    markers.push(marker);
+    updateUI();
+    map.setView([newPoint.lat, newPoint.lng], map.getZoom());
+  }
+
+  /* ==========================================
+     FUNGSI GPS + PENANGANAN ERROR
+     ========================================== */
+  function cariLokasiSaya() {
+    const btn = document.getElementById('btnGPS');
+    btn.innerText = "MENCARI...";
+    
+    if (!navigator.geolocation) {
+      alert("❌ HP ini tidak mendukung Geolocation.");
+      btn.innerText = "GPS";
+      return;
+    }
+
+    // Cek apakah browser mengizinkan lokasi (khusus protokol file:// sering diblokir)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const acc = position.coords.accuracy;
+        
+        currentPos = { lat: lat, lng: lng };
+
+        if (userMarker) map.removeLayer(userMarker);
+        
+        userMarker = L.circleMarker([lat, lng], {
+          radius: 8, color: '#38bdf8', fillColor: '#38bdf8', fillOpacity: 1
+        }).addTo(map).bindPopup(`Posisi Anda (±${acc.toFixed(0)}m)`).openPopup();
+        
+        map.setView([lat, lng], 19);
+        btn.innerText = "GPS";
+      },
+      (error) => {
+        // === PENANGANAN ERROR YANG JELAS ===
+        let pesan = "❌ Gagal mengambil GPS.\n\n";
+        switch(error.code) {
+          case error.PERMISSION_DENIED:
+            pesan += "Izin lokasi DITOLAK.\n\nSolusi:\n1. Buka Setelan Chrome → Setelan Situs → Lokasi → Izinkan.\n2. Atau buka file ini lewat http://localhost (bukan file://).";
+            break;
+          case error.POSITION_UNAVAILABLE:
+            pesan += "Posisi tidak tersedia.\nPastikan GPS HP menyala dan berada di area terbuka.";
+            break;
+          case error.TIMEOUT:
+            pesan += "Waktu habis mencari sinyal GPS.\nCoba lagi di area terbuka.";
+            break;
+          default:
+            pesan += "Error: " + error.message + "\n\nKemungkinan besar file dibuka lewat file:// sehingga browser memblokir lokasi.\n\nSolusi: gunakan local server (http://localhost).";
+        }
+        alert(pesan);
+        btn.innerText = "GPS";
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  }
+
+  // Klik peta manual (tetap bisa untuk tandai titik tanpa GPS)
+  map.on('click', function(e) {
+    if (confirm("Tambah titik manual di sini?")) {
+      currentPos = { lat: e.latlng.lat, lng: e.latlng.lng };
+      rekamTitik();
+    }
+  });
+
+  function undoTitik() {
+    if (points.length > 0) {
+      const lastPoint = points.pop();
+      map.removeLayer(lastPoint.marker);
+      markers.pop();
+      updateUI();
+    }
+  }
+
+  function dataBaru() {
+    if (points.length === 0) return;
+    if (confirm("Hapus semua titik dan mulai ukuran baru?")) {
+      markers.forEach(m => map.removeLayer(m));
+      markers = [];
+      points = [];
+      updateUI();
+    }
+  }
+
+  function bukaRiwayat() {
+    const riwayat = JSON.parse(localStorage.getItem('riwayatUkurTanah') || '[]');
+    const list = document.getElementById('historyList');
+    
+    if (riwayat.length === 0) {
+      list.innerHTML = "<p style='text-align:center;color:#aaa;'>Belum ada riwayat.</p>";
+    } else {
+      list.innerHTML = riwayat.map((item, index) => `
+        <div class="history-item">
+          <span>${index + 1}. ${item.waktu}</span>
+          <span>${item.luas}</span>
+        </div>
+      `).join('');
+    }
+    document.getElementById('modal').style.display = 'flex';
+  }
+
+  function tutupRiwayat() {
+    document.getElementById('modal').style.display = 'none';
+  }
+
+  function keluarApp() {
+    if (confirm("Keluar dari aplikasi?")) {
+      window.location.href = "about:blank";
+      if (typeof Android !== 'undefined' && Android.exitApp) {
+        Android.exitApp();
+      }
+    }
+  }
+</script>
+</body>
+</html>
