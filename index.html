@@ -83,6 +83,11 @@
     transform: scale(0.9);
     background-color: #be123c;
   }
+  /* Indikator GPS aktif */
+  .gps-active {
+    background-color: #22c55e !important;
+    color: #052e16 !important;
+  }
 
   #modal {
     display: none; position: fixed; inset: 0;
@@ -127,7 +132,7 @@
     </button>
     
     <button onclick="undoTitik()" id="btnUndo">Kembali</button>
-    <button onclick="cariLokasiSaya()" id="btnGPS">GPS</button>
+    <button onclick="toggleGPS()" id="btnGPS">GPS</button>
     
     <button onclick="dataBaru()">Data Baru</button>
     <button onclick="bukaRiwayat()">Riwayat</button>
@@ -158,6 +163,8 @@
   let polygon = null;
   let userMarker = null;
   let currentPos = null;
+  let watchId = null;      // ID untuk watchPosition
+  let gpsAktif = false;    // Status apakah GPS sedang tracking
 
   function kalkulasiLuas(pts) {
     if (pts.length < 3) return 0;
@@ -198,9 +205,12 @@
     }
   }
 
+  /* ==========================================
+     FUNGSI REKAM TITIK (Tombol Bulat Merah)
+     ========================================== */
   function rekamTitik() {
-    if (!currentPos) {
-      alert("⚠️ GPS belum aktif!\n\nTekan tombol GPS dulu, tunggu sampai titik biru muncul, baru tekan tombol merah ini.");
+    if (!gpsAktif || !currentPos) {
+      alert("⚠️ GPS belum aktif!\n\nTekan tombol GPS dulu, tunggu sampai tombol berubah hijau dan titik biru muncul, baru tekan tombol merah ini.");
       return;
     }
 
@@ -234,20 +244,31 @@
   }
 
   /* ==========================================
-     FUNGSI GPS + PENANGANAN ERROR
+     FUNGSI GPS DENGAN WATCHPOSITION (REAL-TIME)
      ========================================== */
-  function cariLokasiSaya() {
+  function toggleGPS() {
     const btn = document.getElementById('btnGPS');
-    btn.innerText = "MENCARI...";
-    
+
     if (!navigator.geolocation) {
       alert("❌ HP ini tidak mendukung Geolocation.");
-      btn.innerText = "GPS";
       return;
     }
 
-    // Cek apakah browser mengizinkan lokasi (khusus protokol file:// sering diblokir)
-    navigator.geolocation.getCurrentPosition(
+    if (gpsAktif) {
+      // Hentikan tracking
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+      gpsAktif = false;
+      btn.innerText = "GPS";
+      btn.classList.remove('gps-active');
+      return;
+    }
+
+    // Mulai tracking real-time
+    btn.innerText = "MENCARI...";
+    gpsAktif = true;
+
+    watchId = navigator.geolocation.watchPosition(
       (position) => {
         const lat = position.coords.latitude;
         const lng = position.coords.longitude;
@@ -255,39 +276,45 @@
         
         currentPos = { lat: lat, lng: lng };
 
-        if (userMarker) map.removeLayer(userMarker);
-        
-        userMarker = L.circleMarker([lat, lng], {
-          radius: 8, color: '#38bdf8', fillColor: '#38bdf8', fillOpacity: 1
-        }).addTo(map).bindPopup(`Posisi Anda (±${acc.toFixed(0)}m)`).openPopup();
-        
-        map.setView([lat, lng], 19);
-        btn.innerText = "GPS";
+        // Update marker biru
+        if (!userMarker) {
+          userMarker = L.circleMarker([lat, lng], {
+            radius: 8, color: '#38bdf8', fillColor: '#38bdf8', fillOpacity: 1
+          }).addTo(map).bindPopup(`Posisi Anda (±${acc.toFixed(0)}m)`);
+          map.setView([lat, lng], 19);
+        } else {
+          userMarker.setLatLng([lat, lng]);
+          userMarker.setPopupContent(`Posisi Anda (±${acc.toFixed(0)}m)`);
+        }
+
+        btn.innerText = "GPS AKTIF";
+        btn.classList.add('gps-active');
       },
       (error) => {
-        // === PENANGANAN ERROR YANG JELAS ===
         let pesan = "❌ Gagal mengambil GPS.\n\n";
         switch(error.code) {
           case error.PERMISSION_DENIED:
-            pesan += "Izin lokasi DITOLAK.\n\nSolusi:\n1. Buka Setelan Chrome → Setelan Situs → Lokasi → Izinkan.\n2. Atau buka file ini lewat http://localhost (bukan file://).";
+            pesan += "Izin lokasi DITOLAK.\nBuka Setelan Chrome → Setelan Situs → Lokasi → Izinkan.";
             break;
           case error.POSITION_UNAVAILABLE:
-            pesan += "Posisi tidak tersedia.\nPastikan GPS HP menyala dan berada di area terbuka.";
+            pesan += "Posisi tidak tersedia.\nPastikan GPS HP menyala dan di area terbuka.";
             break;
           case error.TIMEOUT:
-            pesan += "Waktu habis mencari sinyal GPS.\nCoba lagi di area terbuka.";
+            pesan += "Waktu habis mencari sinyal GPS.";
             break;
           default:
-            pesan += "Error: " + error.message + "\n\nKemungkinan besar file dibuka lewat file:// sehingga browser memblokir lokasi.\n\nSolusi: gunakan local server (http://localhost).";
+            pesan += "Error: " + error.message;
         }
         alert(pesan);
+        gpsAktif = false;
         btn.innerText = "GPS";
+        btn.classList.remove('gps-active');
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   }
 
-  // Klik peta manual (tetap bisa untuk tandai titik tanpa GPS)
+  // Klik peta manual tetap bisa menambah titik
   map.on('click', function(e) {
     if (confirm("Tambah titik manual di sini?")) {
       currentPos = { lat: e.latlng.lat, lng: e.latlng.lng };
@@ -337,10 +364,8 @@
 
   function keluarApp() {
     if (confirm("Keluar dari aplikasi?")) {
+      if (watchId) navigator.geolocation.clearWatch(watchId);
       window.location.href = "about:blank";
-      if (typeof Android !== 'undefined' && Android.exitApp) {
-        Android.exitApp();
-      }
     }
   }
 </script>
